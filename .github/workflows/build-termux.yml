@@ -1,87 +1,38 @@
-name: Build Wrapper (ARM64 Android)
+name: Termux-Build of Mesa Vulkan Wrapper
 
-on:
-  workflow_dispatch:
-  push:
-    branches: [ main ]
-    paths:
-      - 'src/vulkan/wrapper/**'
-      - '.github/workflows/build-termux.yml'
-
-permissions:
-  contents: read
+on: [push, pull_request]
 
 jobs:
-  build-wrapper:
+  build-aarch64-wrapper:
     runs-on: ubuntu-latest
+
+    env:
+      BUILD_DIR: build
+      IMAGE_TAG: ghcr.io/leegao/mesa-wrapper-ci/wrapper-compiler:latest
+
     steps:
-      - name: Checkout
+      - name: Checkout Code
         uses: actions/checkout@v4
 
-      - name: Install build tools
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: wrapper-compiler
         run: |
-          sudo apt-get update
-          sudo apt-get install -y ninja-build pkg-config python3-pip python3-mako
-          pip3 install --user meson
+          docker run --rm -v "${{ github.workspace }}:/workspace" ${{ env.IMAGE_TAG }} ${{ env.BUILD_DIR }}
 
-      - name: Setup Android NDK
-        uses: android-actions/setup-android@v3
-        with:
-          packages: |
-            ndk;27.2.12479018
-
-      - name: Configure Mesa wrapper
-        run: |
-          export PATH="$HOME/.local/bin:$PATH"
-          SDK_ROOT="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-$HOME/Android/Sdk}}"
-          NDK_DIR="${ANDROID_NDK_HOME:-${ANDROID_NDK_ROOT:-}}"
-          if [ -z "$NDK_DIR" ] || [ ! -d "$NDK_DIR" ]; then
-            NDK_DIR="$(find "$SDK_ROOT/ndk" -maxdepth 1 -mindepth 1 -type d 2>/dev/null | sort -V | tail -n 1)"
-          fi
-          echo "Using NDK_DIR=$NDK_DIR"
-          TOOLCHAIN="$NDK_DIR/toolchains/llvm/prebuilt/linux-x86_64/bin"
-          test -x "$TOOLCHAIN/aarch64-linux-android33-clang"
-
-          cat <<EOF > /tmp/android-arm64.ini
-          [binaries]
-          c = '$TOOLCHAIN/aarch64-linux-android33-clang'
-          cpp = '$TOOLCHAIN/aarch64-linux-android33-clang++'
-          ar = '$TOOLCHAIN/llvm-ar'
-          strip = '$TOOLCHAIN/llvm-strip'
-          [built-in options]
-          c_link_args = ['-landroid', '-llog', '-ldl']
-          cpp_link_args = ['-landroid', '-llog', '-ldl']
-          [host_machine]
-          system = 'android'
-          cpu_family = 'aarch64'
-          cpu = 'armv8-a'
-          endian = 'little'
-          EOF
-
-          meson setup build-android \
-            --cross-file /tmp/android-arm64.ini \
-            -Dplatforms=android \
-            -Dvulkan-drivers=wrapper \
-            -Dgallium-drivers= \
-            -Dbuildtype=release
-
-      - name: Build
-        run: ninja -C build-android
-
-      - name: Package artifact
-        run: |
-          mkdir -p dist
-          find build-android -name "libvulkan_wrapper.so" -exec cp -v {} dist/ \;
-          if [ ! -f dist/libvulkan_wrapper.so ]; then
-            echo "libvulkan_wrapper.so not found; listing built .so files:"
-            find build-android -name "*.so" -print
-            exit 1
-          fi
-          "$NDK_DIR/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-strip" --strip-unneeded dist/libvulkan_wrapper.so || true
-          ls -lh dist/
-
-      - name: Upload artifact
+      - name: Upload Stripped libvulkan_wrapper.so
         uses: actions/upload-artifact@v4
         with:
-          name: wrapper-arm64-android
-          path: dist/
+          name: libvulkan_wrapper
+          path: |
+            ${{ env.BUILD_DIR }}/libvulkan_wrapper.so
+          if-no-files-found: error
+          
+      - name: Upload Unstripped libvulkan_wrapper.so
+        uses: actions/upload-artifact@v4
+        with:
+          name: libvulkan_wrapper-unstripped
+          path: |
+            ${{ env.BUILD_DIR }}/libvulkan_wrapper.so.unstripped
+          if-no-files-found: error
