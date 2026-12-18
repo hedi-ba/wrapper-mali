@@ -1,0 +1,70 @@
+name: Build Wrapper (ARM64 Android)
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [ main ]
+    paths:
+      - 'src/vulkan/wrapper/**'
+      - '.github/workflows/build-termux.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  build-wrapper:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install build tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ninja-build pkg-config python3-pip python3-mako
+          pip3 install --user meson
+
+      - name: Setup Android NDK
+        uses: android-actions/setup-android@v3
+        with:
+          packages: |
+            ndk;27.2.12479018
+
+      - name: Configure Mesa wrapper
+        env:
+          NDK: ${{ env.ANDROID_NDK_HOME }}
+        run: |
+          export PATH="$HOME/.local/bin:$PATH"
+          cat <<EOF > /tmp/android-arm64.ini
+          [binaries]
+          c = '$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android33-clang'
+          cpp = '$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android33-clang++'
+          ar = '$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-ar'
+          strip = '$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-strip'
+          [host_machine]
+          system = 'android'
+          cpu_family = 'aarch64'
+          cpu = 'armv8-a'
+          endian = 'little'
+          EOF
+          meson setup build-android \
+            --cross-file /tmp/android-arm64.ini \
+            -Dplatforms=android \
+            -Dvulkan-drivers=wrapper \
+            -Dgallium-drivers= \
+            -Dbuildtype=release
+
+      - name: Build
+        run: ninja -C build-android
+
+      - name: Package artifact
+        run: |
+          mkdir -p dist
+          find build-android -name "libvulkan_wrapper.so" -exec cp {} dist/ \;
+          ls -la dist
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: wrapper-arm64-android
+          path: dist/
