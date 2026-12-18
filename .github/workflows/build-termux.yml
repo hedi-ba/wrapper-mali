@@ -31,22 +31,33 @@ jobs:
             ndk;27.2.12479018
 
       - name: Configure Mesa wrapper
-        env:
-          NDK: ${{ env.ANDROID_NDK_HOME }}
         run: |
           export PATH="$HOME/.local/bin:$PATH"
+          SDK_ROOT="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-$HOME/Android/Sdk}}"
+          NDK_DIR="${ANDROID_NDK_HOME:-${ANDROID_NDK_ROOT:-}}"
+          if [ -z "$NDK_DIR" ] || [ ! -d "$NDK_DIR" ]; then
+            NDK_DIR="$(find "$SDK_ROOT/ndk" -maxdepth 1 -mindepth 1 -type d 2>/dev/null | sort -V | tail -n 1)"
+          fi
+          echo "Using NDK_DIR=$NDK_DIR"
+          TOOLCHAIN="$NDK_DIR/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          test -x "$TOOLCHAIN/aarch64-linux-android33-clang"
+
           cat <<EOF > /tmp/android-arm64.ini
           [binaries]
-          c = '$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android33-clang'
-          cpp = '$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android33-clang++'
-          ar = '$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-ar'
-          strip = '$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-strip'
+          c = '$TOOLCHAIN/aarch64-linux-android33-clang'
+          cpp = '$TOOLCHAIN/aarch64-linux-android33-clang++'
+          ar = '$TOOLCHAIN/llvm-ar'
+          strip = '$TOOLCHAIN/llvm-strip'
+          [built-in options]
+          c_link_args = ['-landroid', '-llog', '-ldl']
+          cpp_link_args = ['-landroid', '-llog', '-ldl']
           [host_machine]
           system = 'android'
           cpu_family = 'aarch64'
           cpu = 'armv8-a'
           endian = 'little'
           EOF
+
           meson setup build-android \
             --cross-file /tmp/android-arm64.ini \
             -Dplatforms=android \
@@ -60,8 +71,14 @@ jobs:
       - name: Package artifact
         run: |
           mkdir -p dist
-          find build-android -name "libvulkan_wrapper.so" -exec cp {} dist/ \;
-          ls -la dist
+          find build-android -name "libvulkan_wrapper.so" -exec cp -v {} dist/ \;
+          if [ ! -f dist/libvulkan_wrapper.so ]; then
+            echo "libvulkan_wrapper.so not found; listing built .so files:"
+            find build-android -name "*.so" -print
+            exit 1
+          fi
+          "$NDK_DIR/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-strip" --strip-unneeded dist/libvulkan_wrapper.so || true
+          ls -lh dist/
 
       - name: Upload artifact
         uses: actions/upload-artifact@v4
